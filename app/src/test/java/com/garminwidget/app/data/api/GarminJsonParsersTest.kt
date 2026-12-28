@@ -4,6 +4,7 @@ import com.garminwidget.app.model.HrvStatus
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class GarminJsonParsersTest {
@@ -152,5 +153,42 @@ class GarminJsonParsersTest {
         assertEquals("running", activities[0].sportKey)
         assertEquals(5000.0, activities[0].distanceMeters, 0.01)
         assertEquals(-10, activities[0].bodyBatteryDelta)
+    }
+
+    @Test
+    fun parsers_handleNonPrimitiveFieldTypesSpaceTimestampsEpochHrvAndFloatBattery() {
+        val weirdSummary = """
+            {
+              "data": [{
+                "calendarDate": "2026-12-27",
+                "movement": { "steps": { "value": 420, "distanceInMeters": {"unexpected": 1} } },
+                "bodyBattery": { "latestValue": [1, 2] }
+              }]
+            }
+        """.trimIndent()
+        val summary = GarminJsonParsers.parseDailySummary(weirdSummary, "2026-12-27")
+        assertNotNull(summary)
+        assertEquals(420, summary!!.steps)
+        assertNull(summary.distanceMeters)
+        assertNull(summary.bodyBatteryLatest)
+
+        val hrvJson = """
+            {
+              "hrvSummary": { "status": "BALANCED", "lastNightAvg": 62 },
+              "hrvReadings": [
+                { "hrvValue": 61, "readingTimeLocal": "2026-12-27 01:30:00" },
+                { "hrvValue": 65, "readingTimeGMT": 1766800000000 }
+              ]
+            }
+        """.trimIndent()
+        val hrv = GarminJsonParsers.parseDailyHrv(hrvJson)
+        assertNotNull(hrv)
+        assertEquals("01:30", hrv!!.readings[0].label)
+        assertTrue(hrv.readings[1].label.contains(":"))
+
+        val floatBattery = """[{"bodyBatteryValuesArray": [[1766800000000, 58.4], [1766803600000, {"bad":1}]]}]"""
+        val curve = GarminJsonParsers.parseBodyBatteryCurve(floatBattery)
+        assertEquals(1, curve.size)
+        assertEquals(58, curve[0].level)
     }
 }

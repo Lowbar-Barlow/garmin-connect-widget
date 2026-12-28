@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -68,7 +70,7 @@ import com.garminwidget.app.model.WidgetConfig
 import com.garminwidget.app.ui.theme.GarminPalette
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     config: WidgetConfig,
@@ -170,7 +172,11 @@ fun SettingsScreen(
                         Text("Open Garmin Connect Key Page")
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         GarminRegion.entries.forEach { region ->
                             FilterChip(
                                 selected = selectedRegion == region,
@@ -271,9 +277,10 @@ fun SettingsScreen(
 
             item {
                 SettingsSectionCard("Background Refresh") {
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         RefreshInterval.entries.forEach { interval ->
                             FilterChip(
@@ -299,7 +306,11 @@ fun SettingsScreen(
 
             item {
                 SettingsSectionCard("Units & Daily Targets") {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
                         UnitSystem.entries.forEach { units ->
                             FilterChip(
                                 selected = config.unitSystem == units,
@@ -350,6 +361,7 @@ fun SettingsScreen(
             }
 
             item {
+                val canDisableDemo = authStatus != AuthStatus.NOT_CONFIGURED
                 SettingsSectionCard("Preview Mode") {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -364,14 +376,19 @@ fun SettingsScreen(
                                 fontWeight = FontWeight.Medium
                             )
                             Text(
-                                text = "Display realistic sample data (90, 58, 996, In Range) for testing widget layouts.",
+                                text = if (canDisableDemo) {
+                                    "Display realistic sample data (90, 58, 996, In Range) for testing widget layouts."
+                                } else {
+                                    "Save a Garmin Personal API Key above to disable Demo Mode and show live data."
+                                },
                                 color = GarminPalette.TextSecondary,
                                 fontSize = 12.sp
                             )
                         }
                         Spacer(modifier = Modifier.width(8.dp))
                         Switch(
-                            checked = config.demoModeEnabled,
+                            checked = if (canDisableDemo) config.demoModeEnabled else true,
+                            enabled = canDisableDemo,
                             onCheckedChange = onToggleDemoMode
                         )
                     }

@@ -63,6 +63,7 @@ class GarminRepository(
 
         val apiKey = credentialStore.getApiKey()
         if (apiKey.isNullOrBlank()) {
+            credentialStore.markAuthExpired()
             return SyncOutcome.AuthExpired(cached)
         }
 

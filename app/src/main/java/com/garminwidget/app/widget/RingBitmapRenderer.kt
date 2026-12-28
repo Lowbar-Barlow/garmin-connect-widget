@@ -11,15 +11,17 @@ import android.graphics.Typeface
 
 object RingBitmapRenderer {
 
-    fun render(spec: RingRenderSpec, sizePx: Int = 192): Bitmap {
-        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bitmap)
+    fun render(spec: RingRenderSpec, sizePx: Int = 128): Bitmap {
+        val mutable = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(mutable)
         if (spec.style == RingStyle.STATUS_BADGE) {
             drawStatusBadge(canvas, spec, sizePx)
         } else {
             drawProgressRing(canvas, spec, sizePx)
         }
-        return bitmap
+        val immutable = mutable.copy(Bitmap.Config.ARGB_8888, false)
+        mutable.recycle()
+        return immutable
     }
 
     private fun drawProgressRing(canvas: Canvas, spec: RingRenderSpec, sizePx: Int) {

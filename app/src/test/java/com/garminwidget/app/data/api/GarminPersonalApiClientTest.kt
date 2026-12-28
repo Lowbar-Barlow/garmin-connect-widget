@@ -1,6 +1,8 @@
 package com.garminwidget.app.data.api
 
 import java.util.Base64
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -176,5 +178,89 @@ class GarminPersonalApiClientTest {
         val summary = client.fetchDailySummary("2026-12-27")
         assertEquals(500, summary?.steps)
         assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun concurrent401_deduplicatesTokenExchangeToSingleCall() = runTest {
+        val oldJwt = makeJwt(nowSeconds + 7200L)
+        val freshJwt = makeJwt(nowSeconds + 86400L)
+        val provider = InMemoryTokenProvider(cached = oldJwt to (nowSeconds + 7200L))
+        var tokenExchangeCount = 0
+
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                if (request.path == "/personalapitoken-service/personal-api/personal-api-key/token") {
+                    tokenExchangeCount++
+                    return MockResponse().setResponseCode(200).setBody(freshJwt)
+                }
+                return if (request.getHeader("Authorization") == "Bearer $freshJwt") {
+                    MockResponse().setResponseCode(200)
+                        .setBody("""{"data":[{"calendarDate":"2026-12-27","movement":{"steps":{"value":777}}}]}""")
+                } else {
+                    MockResponse().setResponseCode(401)
+                }
+            }
+        }
+
+        val client = GarminPersonalApiClient(
+            httpClient = OkHttpClient(),
+            baseUrlProvider = { server.url("/").toString().trimEnd('/') },
+            tokenProvider = provider,
+            clockEpochSeconds = { nowSeconds }
+        )
+
+        val results = coroutineScope {
+            List(4) { async { client.fetchDailySummary("2026-12-27") } }
+                .map { it.await() }
+        }
+        assertTrue(results.all { it?.steps == 777 })
+        assertEquals(1, tokenExchangeCount)
+    }
+
+    @Test
+    fun shortLivedJwtUnderOneHour_isReusedWithoutReExchangeLoop() = runTest {
+        val shortJwt = makeJwt(nowSeconds + 1800L) // 30m remaining (key expires soon)
+        val provider = InMemoryTokenProvider(cached = null)
+        server.enqueue(MockResponse().setResponseCode(200).setBody(shortJwt))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"data":[{"calendarDate":"2026-12-27","movement":{"steps":{"value":100}}}]}"""))
+        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"data":[{"calendarDate":"2026-12-27","movement":{"steps":{"value":200}}}]}"""))
+
+        val client = GarminPersonalApiClient(
+            httpClient = OkHttpClient(),
+            baseUrlProvider = { server.url("/").toString().trimEnd('/') },
+            tokenProvider = provider,
+            clockEpochSeconds = { nowSeconds }
+        )
+
+        assertEquals(100, client.fetchDailySummary("2026-12-27")?.steps)
+        assertEquals(200, client.fetchDailySummary("2026-12-27")?.steps)
+        assertEquals(3, server.requestCount) // 1 token exchange + 2 data calls, NOT 4!
+    }
+
+    @Test
+    fun exchangeApiKey_rejectsHtmlOrEmptyJwtAndNonAsciiApiKey() = runTest {
+        server.enqueue(MockResponse().setResponseCode(200).setBody("<html>captive portal</html>"))
+        val client = GarminPersonalApiClient(
+            httpClient = OkHttpClient(),
+            baseUrlProvider = { server.url("/").toString().trimEnd('/') },
+            tokenProvider = InMemoryTokenProvider(),
+            clockEpochSeconds = { nowSeconds }
+        )
+
+        var badTokenCaught = false
+        try {
+            client.exchangeApiKeyForJwt("valid-ascii-key", server.url("/").toString().trimEnd('/'))
+        } catch (_: GarminApiException.HttpFailureException) {
+            badTokenCaught = true
+        }
+        assertTrue(badTokenCaught)
+
+        var badKeyCaught = false
+        try {
+            client.exchangeApiKeyForJwt("bad\nkey", server.url("/").toString().trimEnd('/'))
+        } catch (_: IllegalArgumentException) {
+            badKeyCaught = true
+        }
+        assertTrue(badKeyCaught)
     }
 }

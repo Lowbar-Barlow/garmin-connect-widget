@@ -45,11 +45,26 @@ class GarminPersonalApiClient(
 ) : GarminDataSource {
 
     private val tokenMutex = Mutex()
+    @Volatile
+    private var lastShortLivedJwt: String? = null
+
+    private fun isPrintableAsciiToken(value: String): Boolean {
+        return value.isNotEmpty() && value.all { ch -> ch.code in 0x21..0x7E }
+    }
+
+    private fun isStructurallyValidJwt(jwt: String): Boolean {
+        if (!isPrintableAsciiToken(jwt)) return false
+        val parts = jwt.split('.')
+        return parts.size == 3 && parts.all { it.isNotEmpty() }
+    }
 
     override suspend fun exchangeApiKeyForJwt(apiKey: String, baseUrl: String): Pair<String, Long> {
         val cleanKey = apiKey.trim()
         if (cleanKey.isEmpty()) {
             throw GarminApiException.AuthExpiredException("Garmin Personal API key is missing.")
+        }
+        if (!isPrintableAsciiToken(cleanKey)) {
+            throw IllegalArgumentException("Personal API key contains invalid whitespace or non-ASCII characters.")
         }
         val url = "${baseUrl.trimEnd('/')}/personalapitoken-service/personal-api/personal-api-key/token"
         val request = Request.Builder()
@@ -73,23 +88,38 @@ class GarminPersonalApiClient(
                     throw GarminApiException.HttpFailureException(code, "Token exchange failed (HTTP $code).")
                 }
                 val cleanJwt = rawBody.trim().trim('"').trim()
+                if (!isStructurallyValidJwt(cleanJwt)) {
+                    throw GarminApiException.HttpFailureException(
+                        code,
+                        "Unexpected non-JWT response from Garmin token endpoint."
+                    )
+                }
+                val now = clockEpochSeconds()
                 val exp = JwtExpiryParser.extractExpEpochSeconds(cleanJwt)
-                    ?: (clockEpochSeconds() + 23 * 3600L)
+                    ?: (now + 23 * 3600L)
+                if ((exp - now) <= 3600L) {
+                    lastShortLivedJwt = cleanJwt
+                } else {
+                    lastShortLivedJwt = null
+                }
                 cleanJwt to exp
             }
         }
     }
 
-    private suspend fun getValidBearerToken(forceRefresh: Boolean = false): String {
+    private suspend fun getValidBearerToken(failedToken: String? = null): String {
         return tokenMutex.withLock {
             val now = clockEpochSeconds()
-            if (!forceRefresh) {
-                val cached = tokenProvider.getCachedJwt()
-                if (cached != null && JwtExpiryParser.isTokenUsable(cached.second, now)) {
+            val cached = tokenProvider.getCachedJwt()
+            if (cached != null && cached.first != failedToken) {
+                val minBuffer = if (cached.first == lastShortLivedJwt) 60L else 3600L
+                if (JwtExpiryParser.isTokenUsable(cached.second, now, minBuffer)) {
                     return@withLock cached.first
                 }
-            } else {
+            }
+            if (failedToken != null) {
                 tokenProvider.clearCachedJwt()
+                if (lastShortLivedJwt == failedToken) lastShortLivedJwt = null
             }
             val apiKey = tokenProvider.getApiKey()?.trim()
             if (apiKey.isNullOrEmpty()) {
@@ -108,9 +138,9 @@ class GarminPersonalApiClient(
         var hasRetriedAuth = false
         var attempt = 0
         val maxRetries = 2
+        var token = getValidBearerToken()
 
         while (true) {
-            val token = getValidBearerToken(forceRefresh = false)
             val request = Request.Builder()
                 .url(url)
                 .get()
@@ -136,7 +166,7 @@ class GarminPersonalApiClient(
                         throw GarminApiException.AuthExpiredException("Unauthorized after token refresh.")
                     }
                     hasRetriedAuth = true
-                    getValidBearerToken(forceRefresh = true)
+                    token = getValidBearerToken(failedToken = token)
                 }
                 code == 403 -> {
                     throw GarminApiException.AuthExpiredException("Forbidden (HTTP 403).")

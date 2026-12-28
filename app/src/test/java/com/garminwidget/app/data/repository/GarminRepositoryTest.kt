@@ -266,4 +266,24 @@ class GarminRepositoryTest {
         assertNotNull(snapshots.state.value)
         assertEquals(996, snapshots.state.value?.dailySummary?.steps)
     }
+
+    @Test
+    fun sync_marksAuthExpiredWhenKeyDecryptionFails() = runTest {
+        val creds = FakeCredentialStore(key = "valid-key").apply {
+            // Simulate ciphertext exists (status VALID) but getApiKey() returns null due to keystore invalidation
+            key = null
+        }
+        val repo = GarminRepository(
+            apiClient = FakeDataSource(),
+            credentialStore = creds,
+            configStore = FakeConfigStore(),
+            snapshotStore = FakeSnapshotStore(),
+            dateProvider = { LocalDate.of(2026, 12, 27) },
+            clockMs = { 5000L }
+        )
+
+        val outcome = repo.sync(SyncTrigger.MANUAL)
+        assertTrue(outcome is SyncOutcome.AuthExpired)
+        assertEquals(AuthStatus.EXPIRED_OR_INVALID, creds.currentStatus())
+    }
 }

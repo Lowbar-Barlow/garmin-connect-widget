@@ -7,17 +7,20 @@ import com.garminwidget.app.model.HrvData
 import com.garminwidget.app.model.HrvReadingPoint
 import com.garminwidget.app.model.MetricFormatter
 import com.garminwidget.app.model.SleepData
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
 
 object GarminJsonParsers {
@@ -34,18 +37,33 @@ object GarminJsonParsers {
         }
     }
 
+    private fun JsonElement?.asPrimitiveOrNull(): JsonPrimitive? =
+        (this as? JsonPrimitive)?.takeUnless { it is JsonNull }
+
     private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
     private fun JsonObject.arr(key: String): JsonArray? = this[key] as? JsonArray
-    private fun JsonObject.str(key: String): String? =
-        (this[key]?.takeUnless { it is JsonNull })?.jsonPrimitive?.contentOrNull
+    private fun JsonObject.str(key: String): String? = this[key].asPrimitiveOrNull()?.contentOrNull
     private fun JsonObject.int(key: String): Int? =
-        (this[key]?.takeUnless { it is JsonNull })?.jsonPrimitive?.intOrNull
-            ?: (this[key]?.takeUnless { it is JsonNull })?.jsonPrimitive?.doubleOrNull?.toInt()
+        this[key].asPrimitiveOrNull()?.let { it.intOrNull ?: it.doubleOrNull?.roundToInt() }
     private fun JsonObject.long(key: String): Long? =
-        (this[key]?.takeUnless { it is JsonNull })?.jsonPrimitive?.longOrNull
-            ?: (this[key]?.takeUnless { it is JsonNull })?.jsonPrimitive?.doubleOrNull?.toLong()
-    private fun JsonObject.dbl(key: String): Double? =
-        (this[key]?.takeUnless { it is JsonNull })?.jsonPrimitive?.doubleOrNull
+        this[key].asPrimitiveOrNull()?.let { it.longOrNull ?: it.doubleOrNull?.toLong() }
+    private fun JsonObject.dbl(key: String): Double? = this[key].asPrimitiveOrNull()?.doubleOrNull
+
+    private fun formatHrvReadingLabel(obj: JsonObject): String {
+        val epochMs = obj.long("readingTimeGMT") ?: obj.long("readingTimeLocal")
+        if (epochMs != null && epochMs > 1_000_000_000L) {
+            return Instant.ofEpochMilli(epochMs)
+                .atZone(ZoneId.systemDefault())
+                .format(DateTimeFormatter.ofPattern("HH:mm", Locale.US))
+        }
+        val rawTime = obj.str("readingTimeLocal") ?: obj.str("readingTimeGMT") ?: return ""
+        val timePart = when {
+            'T' in rawTime -> rawTime.substringAfter('T')
+            ' ' in rawTime -> rawTime.substringAfter(' ')
+            else -> rawTime
+        }
+        return timePart.take(5)
+    }
 
     fun parseDailySummary(rawJson: String, targetDate: String): DailySummaryData? {
         if (rawJson.isBlank()) return null
@@ -154,9 +172,7 @@ object GarminJsonParsers {
         val readings = rootObj.arr("hrvReadings")?.mapNotNull { elem ->
             val obj = elem as? JsonObject ?: return@mapNotNull null
             val value = obj.int("hrvValue") ?: return@mapNotNull null
-            val rawTime = obj.str("readingTimeLocal") ?: obj.str("readingTimeGMT") ?: ""
-            val label = rawTime.substringAfter('T', rawTime).take(5)
-            HrvReadingPoint(label = label, value = value)
+            HrvReadingPoint(label = formatHrvReadingLabel(obj), value = value)
         } ?: emptyList()
 
         val status = MetricFormatter.mapHrvStatus(summary.str("status"))
@@ -188,8 +204,10 @@ object GarminJsonParsers {
         return valuesArray.mapNotNull { entry ->
             val pair = entry as? JsonArray ?: return@mapNotNull null
             if (pair.size < 2) return@mapNotNull null
-            val ts = pair[0].takeUnless { it is JsonNull }?.jsonPrimitive?.longOrNull ?: return@mapNotNull null
-            val level = pair[1].takeUnless { it is JsonNull }?.jsonPrimitive?.intOrNull ?: return@mapNotNull null
+            val ts = pair[0].asPrimitiveOrNull()?.let { it.longOrNull ?: it.doubleOrNull?.toLong() }
+                ?: return@mapNotNull null
+            val level = pair[1].asPrimitiveOrNull()?.let { it.intOrNull ?: it.doubleOrNull?.roundToInt() }
+                ?: return@mapNotNull null
             BodyBatteryPoint(timestampMs = ts, level = level.coerceIn(0, 100))
         }.sortedBy { it.timestampMs }
     }

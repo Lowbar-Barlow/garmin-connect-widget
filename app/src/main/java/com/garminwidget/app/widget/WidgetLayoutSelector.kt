@@ -41,4 +41,10 @@ object WidgetLayoutSelector {
         }
         return slots.take(count)
     }
+
+    fun needsActivities(buckets: Collection<WidgetLayoutBucket>): Boolean {
+        return buckets.any {
+            it == WidgetLayoutBucket.EXPANDED_4X3_ACTIVITY || it == WidgetLayoutBucket.LARGE_4X4
+        }
+    }
 }

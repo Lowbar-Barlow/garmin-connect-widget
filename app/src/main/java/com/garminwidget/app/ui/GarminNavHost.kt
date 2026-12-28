@@ -27,6 +27,7 @@ import com.garminwidget.app.ui.screens.DashboardScreen
 import com.garminwidget.app.ui.screens.MetricDetailScreen
 import com.garminwidget.app.ui.screens.SettingsScreen
 import com.garminwidget.app.widget.GarminWidget
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 sealed class AppDeepLink {
@@ -73,8 +74,10 @@ fun GarminNavHost(
     }
 
     LaunchedEffect(Unit) {
-        container.syncScheduler.schedulePeriodic(config.refreshInterval)
-        if (!config.demoModeEnabled && authStatus == AuthStatus.VALID) {
+        val persistedConfig = container.configStore.configFlow.first()
+        val persistedAuth = container.credentialStore.authStatus.first()
+        container.syncScheduler.schedulePeriodic(persistedConfig.refreshInterval)
+        if (!persistedConfig.demoModeEnabled && persistedAuth == AuthStatus.VALID) {
             triggerSync(SyncTrigger.APP_OPEN)
         }
     }
@@ -82,7 +85,10 @@ fun GarminNavHost(
     LaunchedEffect(deepLink) {
         when (deepLink) {
             is AppDeepLink.Dashboard -> {
-                navController.navigate("dashboard") { launchSingleTop = true }
+                navController.navigate("dashboard") {
+                    popUpTo("dashboard") { inclusive = false }
+                    launchSingleTop = true
+                }
                 onDeepLinkConsumed()
             }
             is AppDeepLink.MetricDetail -> {
@@ -153,14 +159,19 @@ fun GarminNavHost(
                 authStatus = authStatus,
                 onTestAndSaveKey = { key, region ->
                     val res = container.repository.testAndSaveApiKey(key, region)
-                    if (res.isSuccess) {
-                        container.syncScheduler.schedulePeriodic(config.refreshInterval)
+                    val currentAuth = container.credentialStore.authStatus.first()
+                    if (res.isSuccess || currentAuth == AuthStatus.VALID) {
+                        val persistedInterval = container.configStore.configFlow.first().refreshInterval
+                        container.syncScheduler.schedulePeriodic(persistedInterval)
                         GarminWidget().updateAll(context)
                     }
                     res.map { }
                 },
                 onUpdateRegion = { region ->
-                    scope.launch { container.configStore.setRegion(region) }
+                    scope.launch {
+                        container.configStore.setRegion(region)
+                        container.credentialStore.clearCachedJwt()
+                    }
                 },
                 onUpdateRefreshInterval = { interval ->
                     scope.launch {

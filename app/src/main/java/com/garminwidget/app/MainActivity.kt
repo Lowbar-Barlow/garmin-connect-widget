@@ -20,7 +20,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        pendingDeepLink = parseDeepLink(intent)
+        if (savedInstanceState == null) {
+            pendingDeepLink = consumeDeepLink(intent)
+        }
 
         val container = (application as GarminWidgetApp).container
         setContent {
@@ -37,14 +39,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingDeepLink = parseDeepLink(intent)
+        pendingDeepLink = consumeDeepLink(intent)
     }
 
-    private fun parseDeepLink(intent: Intent?): AppDeepLink? {
-        val dest = intent?.getStringExtra(EXTRA_DESTINATION) ?: return null
+    private fun consumeDeepLink(intent: Intent?): AppDeepLink? {
+        if (intent == null) return null
+        val dest = intent.getStringExtra(EXTRA_DESTINATION) ?: return null
+        val metricName = intent.getStringExtra(EXTRA_METRIC_TYPE)
+        intent.removeExtra(EXTRA_DESTINATION)
+        intent.removeExtra(EXTRA_METRIC_TYPE)
         return when (dest) {
             DEST_DETAIL -> {
-                val metricName = intent.getStringExtra(EXTRA_METRIC_TYPE)
                 val metric = MetricType.entries.firstOrNull { it.name == metricName }
                     ?: return AppDeepLink.Dashboard
                 AppDeepLink.MetricDetail(metric)

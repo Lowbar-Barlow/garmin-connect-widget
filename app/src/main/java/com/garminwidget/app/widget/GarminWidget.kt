@@ -64,12 +64,20 @@ class GarminWidget : GlanceAppWidget() {
         val config = container.configStore.configFlow.first()
         val snapshot = container.repository.snapshotFlow.first()
         val authStatus = container.credentialStore.authStatus.first()
+        val specsByMetric = config.slots.distinct().associateWith { metric ->
+            RingGeometry.buildSpec(metric, snapshot, config)
+        }
+        val bitmapsByMetric = specsByMetric.mapValues { (_, spec) ->
+            RingBitmapRenderer.render(spec, sizePx = 128)
+        }
 
         provideContent {
             GarminWidgetContent(
                 snapshot = snapshot,
                 config = config,
-                authStatus = authStatus
+                authStatus = authStatus,
+                specsByMetric = specsByMetric,
+                bitmapsByMetric = bitmapsByMetric
             )
         }
     }
@@ -78,7 +86,9 @@ class GarminWidget : GlanceAppWidget() {
     private fun GarminWidgetContent(
         snapshot: GarminSnapshot,
         config: WidgetConfig,
-        authStatus: AuthStatus
+        authStatus: AuthStatus,
+        specsByMetric: Map<MetricType, RingRenderSpec>,
+        bitmapsByMetric: Map<MetricType, android.graphics.Bitmap>
     ) {
         val size = LocalSize.current
         val bucket = WidgetLayoutSelector.resolve(
@@ -108,8 +118,8 @@ class GarminWidget : GlanceAppWidget() {
                     val bottomRow = slots.drop(2).take(2)
                     MetricTileRow(
                         metrics = topRow,
-                        snapshot = snapshot,
-                        config = config,
+                        specsByMetric = specsByMetric,
+                        bitmapsByMetric = bitmapsByMetric,
                         ringSizeDp = 42.dp,
                         iconSizeDp = 15.dp,
                         modifier = GlanceModifier.fillMaxWidth().defaultWeight()
@@ -117,8 +127,8 @@ class GarminWidget : GlanceAppWidget() {
                     Spacer(modifier = GlanceModifier.height(6.dp))
                     MetricTileRow(
                         metrics = bottomRow,
-                        snapshot = snapshot,
-                        config = config,
+                        specsByMetric = specsByMetric,
+                        bitmapsByMetric = bitmapsByMetric,
                         ringSizeDp = 42.dp,
                         iconSizeDp = 15.dp,
                         modifier = GlanceModifier.fillMaxWidth().defaultWeight()
@@ -128,8 +138,8 @@ class GarminWidget : GlanceAppWidget() {
                 WidgetLayoutBucket.STANDARD_4X2 -> {
                     MetricTileRow(
                         metrics = slots.take(4),
-                        snapshot = snapshot,
-                        config = config,
+                        specsByMetric = specsByMetric,
+                        bitmapsByMetric = bitmapsByMetric,
                         ringSizeDp = 56.dp,
                         iconSizeDp = 18.dp,
                         modifier = GlanceModifier.fillMaxWidth().defaultWeight()
@@ -139,8 +149,8 @@ class GarminWidget : GlanceAppWidget() {
                 WidgetLayoutBucket.EXPANDED_4X3_ACTIVITY -> {
                     MetricTileRow(
                         metrics = slots.take(4),
-                        snapshot = snapshot,
-                        config = config,
+                        specsByMetric = specsByMetric,
+                        bitmapsByMetric = bitmapsByMetric,
                         ringSizeDp = 54.dp,
                         iconSizeDp = 17.dp,
                         modifier = GlanceModifier.fillMaxWidth().defaultWeight()
@@ -155,8 +165,8 @@ class GarminWidget : GlanceAppWidget() {
                 WidgetLayoutBucket.EXPANDED_4X3_GRID -> {
                     MetricTileRow(
                         metrics = slots.take(4),
-                        snapshot = snapshot,
-                        config = config,
+                        specsByMetric = specsByMetric,
+                        bitmapsByMetric = bitmapsByMetric,
                         ringSizeDp = 46.dp,
                         iconSizeDp = 15.dp,
                         modifier = GlanceModifier.fillMaxWidth().defaultWeight()
@@ -164,8 +174,8 @@ class GarminWidget : GlanceAppWidget() {
                     Spacer(modifier = GlanceModifier.height(6.dp))
                     MetricTileRow(
                         metrics = slots.drop(4).take(4),
-                        snapshot = snapshot,
-                        config = config,
+                        specsByMetric = specsByMetric,
+                        bitmapsByMetric = bitmapsByMetric,
                         ringSizeDp = 46.dp,
                         iconSizeDp = 15.dp,
                         modifier = GlanceModifier.fillMaxWidth().defaultWeight()
@@ -175,8 +185,8 @@ class GarminWidget : GlanceAppWidget() {
                 WidgetLayoutBucket.LARGE_4X4 -> {
                     MetricTileRow(
                         metrics = slots.take(4),
-                        snapshot = snapshot,
-                        config = config,
+                        specsByMetric = specsByMetric,
+                        bitmapsByMetric = bitmapsByMetric,
                         ringSizeDp = 46.dp,
                         iconSizeDp = 15.dp,
                         modifier = GlanceModifier.fillMaxWidth().defaultWeight()
@@ -184,8 +194,8 @@ class GarminWidget : GlanceAppWidget() {
                     Spacer(modifier = GlanceModifier.height(6.dp))
                     MetricTileRow(
                         metrics = slots.drop(4).take(4),
-                        snapshot = snapshot,
-                        config = config,
+                        specsByMetric = specsByMetric,
+                        bitmapsByMetric = bitmapsByMetric,
                         ringSizeDp = 46.dp,
                         iconSizeDp = 15.dp,
                         modifier = GlanceModifier.fillMaxWidth().defaultWeight()
@@ -267,8 +277,8 @@ class GarminWidget : GlanceAppWidget() {
     @Composable
     private fun MetricTileRow(
         metrics: List<MetricType>,
-        snapshot: GarminSnapshot,
-        config: WidgetConfig,
+        specsByMetric: Map<MetricType, RingRenderSpec>,
+        bitmapsByMetric: Map<MetricType, android.graphics.Bitmap>,
         ringSizeDp: Dp,
         iconSizeDp: Dp,
         modifier: GlanceModifier
@@ -281,10 +291,12 @@ class GarminWidget : GlanceAppWidget() {
                 if (idx > 0) {
                     Spacer(modifier = GlanceModifier.width(6.dp))
                 }
+                val spec = specsByMetric[metric] ?: return@forEachIndexed
+                val bitmap = bitmapsByMetric[metric] ?: return@forEachIndexed
                 MetricTile(
                     metric = metric,
-                    snapshot = snapshot,
-                    config = config,
+                    spec = spec,
+                    bitmap = bitmap,
                     ringSizeDp = ringSizeDp,
                     iconSizeDp = iconSizeDp,
                     modifier = GlanceModifier.defaultWeight().fillMaxHeight()
@@ -296,15 +308,12 @@ class GarminWidget : GlanceAppWidget() {
     @Composable
     private fun MetricTile(
         metric: MetricType,
-        snapshot: GarminSnapshot,
-        config: WidgetConfig,
+        spec: RingRenderSpec,
+        bitmap: android.graphics.Bitmap,
         ringSizeDp: Dp,
         iconSizeDp: Dp,
         modifier: GlanceModifier
     ) {
-        val spec = RingGeometry.buildSpec(metric, snapshot, config)
-        val bitmap = RingBitmapRenderer.render(spec, sizePx = 192)
-
         Column(
             modifier = modifier
                 .background(ImageProvider(R.drawable.widget_tile_bg))
@@ -421,10 +430,10 @@ class GarminWidget : GlanceAppWidget() {
     }
 
     companion object {
-        val COMPACT_SIZE = DpSize(150.dp, 140.dp)
-        val STANDARD_SIZE = DpSize(280.dp, 140.dp)
-        val EXPANDED_SIZE = DpSize(280.dp, 220.dp)
-        val LARGE_SIZE = DpSize(280.dp, 310.dp)
+        val COMPACT_SIZE = DpSize(110.dp, 110.dp)
+        val STANDARD_SIZE = DpSize(220.dp, 110.dp)
+        val EXPANDED_SIZE = DpSize(220.dp, 200.dp)
+        val LARGE_SIZE = DpSize(220.dp, 300.dp)
 
         val KEY_DESTINATION = ActionParameters.Key<String>(MainActivity.EXTRA_DESTINATION)
         val KEY_METRIC_TYPE = ActionParameters.Key<String>(MainActivity.EXTRA_METRIC_TYPE)
